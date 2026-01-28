@@ -32,8 +32,28 @@ This implementation is foundationally based on NayanaBannur/8-bit-RISC-Processor
         - Module `ctrl_CallRetStack` will always hold `output [9:0] ret_addr` at the value held in the top of the stack. When `JR RA` reaches ID, it will place this value into a register within ID and raise a signal `pop_stack` to remove that value from the stack. 
 
 
-## Current Issues to Remedy:
-- If 2 `NOP` instructions are not placed after each `JMP`, conditional or not, arithmetic instructions will reach `MEMWB` before any Invalidation signal can prevent register / data memory writes. Stall insertion must be improved.
+## Updates
+
+### Hazard Detection & Stall Logic (Should be Resolved? yet to be tested)
+- Implemented automatic branch/jump hazard detection via new `ctrl_Hazard.v` module
+- Hardware stall counter (2-cycle delay) now prevents instruction fetch during branch delays
+- Eliminates need for manual NOP insertion in assembly code
+- Instruction validity tracking propagates through entire pipeline (IF→ID→EX→MEM→WB)
+- Only valid instructions can modify processor state in MEMWB stage
+
+### Stack Safety Protection (Resolved)  
+- Added stack empty condition check for `JR RA` instruction to prevent undefined jumps
+- Empty stack treated as NOP, protecting against program flow corruption
+
+### Modified Modules
+- `ctrl_Hazard.v` - Jump detection + 2-cycle stall counter
+- `ctrl_ProgCtr.v` - PC hold during stalls  
+- `PL_IFID.v` - Validity tracking, stack underflow guard for JR RA
+- `PL_EX.v` - Instruction validity propagation
+- `PL_MEMWB.v` - Write-enable gates for valid instructions only
+- `processor_top.v` - Integration of hazard detection system
+
+## Remaining Issues:
 - Data memory has relatively (compared to comb. delay of other nets, peaking at ~8ns) massive delay (approx 28ns), setting a hard lower bound of ~30ns for clock period. 
 
 

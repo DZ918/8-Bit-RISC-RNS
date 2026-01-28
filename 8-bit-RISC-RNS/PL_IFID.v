@@ -25,6 +25,14 @@ module PL_IFID #(parameter PROG_CTR_WID=10, NUM_DOMAINS=1) (
 	output reg [9:0] stack_push_addr,
 	output reg push_stack, pop_stack,
 
+    // Stall and flush signals from hazard detection unit
+    input stall_pc,                                     //Stall signal from hazard unit
+    input flush_ID,                                     //Flush signal for ID stage
+    
+    // Validity signals
+    input valid_in,                                     //Validity of instruction from IF stage
+    output reg valid_out,                               //Validity of instruction exiting ID stage
+
     //pipeline register out to next stage
     output reg [0:41] 					IFID_reg,    		//IFID pipeline register out
     output reg [PROG_CTR_WID-1:0] 		pred_nxt_prog_ctr, 	//inst address to jump to on successful branch evaluation - pulled from inst in ID
@@ -463,10 +471,14 @@ module PL_IFID #(parameter PROG_CTR_WID=10, NUM_DOMAINS=1) (
 		//  OP_JR_RA: 	begin			//Return to Call-ee - top of stack
 			5'b11111:
 			begin
-				   jump_return <= 1'b1;
-				   unconditional_jump <= 1'b1;
-				   pop_stack <= 1'b1; // signal to ctrl_CallRetStack
-				   return_addr_reg <= return_addr; //set the next program counter to the return
+				   // Only allow JR RA if stack is not empty to prevent incorrect PC jumps
+				   if (stack_empty == 1'b0) begin
+					   jump_return <= 1'b1;
+					   unconditional_jump <= 1'b1;
+					   pop_stack <= 1'b1; // signal to ctrl_CallRetStack
+					   return_addr_reg <= return_addr; //set the next program counter to the return
+				   end
+				   // If stack is empty, treat as NOP - don't jump, don't pop
 			end
 
 			default: 	;			//= NOP
@@ -496,43 +508,61 @@ module PL_IFID #(parameter PROG_CTR_WID=10, NUM_DOMAINS=1) (
 	begin
         if (rst == 1'b1) begin
             IFID_reg <= 64'b0;
+            valid_out <= 1'b0;
         end else begin
-            pred_nxt_prog_ctr   <=  (jump_return == 1'b0) ? branch_addr : return_addr_reg; //next program counter value
-			op1_dout_IFID 	    <=  op1_data; //op1 data out for IFID pipeline register
-			op2_dout_IFID 	    <=  op2_data; //op2 data out for IFID pipeline register
-			op3_dout_IFID 	    <=  op3_data; //op2 data out for IFID pipeline register
-			IFID_reg[0] 	    <=  invalidate_fetch_instr; //invalidate fetch instruction if branch is taken
-			IFID_reg[1]       <=  IFID_reg[0]; //invalidate fetch instruction if branch is taken
-            IFID_reg[2:41] <=  {   //og arr | len | IFID_reg idx 
-                add_op_true,            //      (1)    [2]
-                or_op_true,             //      (1)    [3]
-                not_op_true,            //      (1)    [4]
-                and_bitwise_true,       //      (1)    [5]
-                or_bitwise_true,        //      (1)    [6]
-                not_bitwise_true,       //      (1)    [7]
-                and_op_true,            //      (1)    [8]
-                carry_in,               //      (1)    [9]
-                en_op2_complement,      //      (1)    [10]
-                jump_true,              //      (1)    [11]
-                compare_true,           //      (1)    [12]
-                shift_left_true,        //      (1)    [13]
-                lgcl_or_bitwse_T,       //      (1)    [14]
-                store_true,             //      (1)    [15]
-                load_true_IFID,         //      (1)    [16]
-                write_to_regfile,       //      (1)    [17]
-                jump_gt,                //      (1)    [18]
-                jump_lt,                //      (1)    [19]
-                jump_eq,                //      (1)    [20]
-                jump_carry,             //      (1)    [21]
-                unconditional_jump,     //      (1)    [22]
-				ld_imm,					//      (1)    [23] (imm val held in ld_mem_addr)
-				imm,					//[7:0] (8)    [24:31] immediate value for LDI instruction
-				mul_op_true,			//      (1)    [32]
-				RNS_ALU_op,				//      (1)    [33] - RNS ALU operation flag
-				UNRL_op_true,			//      (1)    [34] - UNROLL operation flag
-				RLLM_op_true,			//      (1)    [35] - ROLL-MODULAR operation flag
-				RNS_dest_reg, 		 	//      (1)    [36] - RNS destination register flag
-				op1_addr_IFID[3],		//	  	(1)    [37] - op1 file flag, 0 for integer, 1 for RNS
+            // Handle stall signal - hold current values if stalling
+            if (stall_pc == 1'b1) begin
+                // Hold all registers at current value during stall
+                pred_nxt_prog_ctr   <=  pred_nxt_prog_ctr;
+                op1_dout_IFID       <=  op1_dout_IFID;
+                op2_dout_IFID       <=  op2_dout_IFID;
+                op3_dout_IFID       <=  op3_dout_IFID;
+                IFID_reg            <=  IFID_reg;
+                valid_out           <=  valid_out;
+            end
+            // Handle flush signal - invalidate instruction
+            else if (flush_ID == 1'b1) begin
+                IFID_reg <= 64'b0;
+                valid_out <= 1'b0;
+            end
+            // Normal pipeline progression
+            else begin
+                pred_nxt_prog_ctr   <=  (jump_return == 1'b0) ? branch_addr : return_addr_reg; //next program counter value
+                op1_dout_IFID       <=  op1_data; //op1 data out for IFID pipeline register
+                op2_dout_IFID       <=  op2_data; //op2 data out for IFID pipeline register
+                op3_dout_IFID       <=  op3_data; //op2 data out for IFID pipeline register
+                IFID_reg[0]         <=  invalidate_fetch_instr; //invalidate fetch instruction if branch is taken
+                IFID_reg[1]         <=  IFID_reg[0]; //invalidate fetch instruction if branch is taken
+                IFID_reg[2:41] <=  {   //og arr | len | IFID_reg idx 
+                    add_op_true,            //      (1)    [2]
+                    or_op_true,             //      (1)    [3]
+                    not_op_true,            //      (1)    [4]
+                    and_bitwise_true,       //      (1)    [5]
+                    or_bitwise_true,        //      (1)    [6]
+                    not_bitwise_true,       //      (1)    [7]
+                    and_op_true,            //      (1)    [8]
+                    carry_in,               //      (1)    [9]
+                    en_op2_complement,      //      (1)    [10]
+                    jump_true,              //      (1)    [11]
+                    compare_true,           //      (1)    [12]
+                    shift_left_true,        //      (1)    [13]
+                    lgcl_or_bitwse_T,       //      (1)    [14]
+                    store_true,             //      (1)    [15]
+                    load_true_IFID,         //      (1)    [16]
+                    write_to_regfile,       //      (1)    [17]
+                    jump_gt,                //      (1)    [18]
+                    jump_lt,                //      (1)    [19]
+                    jump_eq,                //      (1)    [20]
+                    jump_carry,             //      (1)    [21]
+                    unconditional_jump,     //      (1)    [22]
+                    ld_imm,                 //      (1)    [23] (imm val held in ld_mem_addr)
+                    imm,                    //[7:0] (8)    [24:31] immediate value for LDI instruction
+                    mul_op_true,            //      (1)    [32]
+                    RNS_ALU_op,             //      (1)    [33] - RNS ALU operation flag
+                    UNRL_op_true,           //      (1)    [34] - UNROLL operation flag
+                    RLLM_op_true,           //      (1)    [35] - ROLL-MODULAR operation flag
+                    RNS_dest_reg,           //      (1)    [36] - RNS destination register flag
+                    op1_addr_IFID[3],       //      (1)    [37] - op1 file flag, 0 for integer, 1 for RNS
 				op2_addr_IFID[3],		//	  	(1)    [38] - op2 file flag, 0 for integer, 1 for RNS
 				UNRL_lower,				//      (1)    [39] - Indicate whether an UNRL instruction is storing the lower or upper 8b of RNS reg
 				outp_op,				//      (1)    [40] - output operation flag

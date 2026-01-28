@@ -7,6 +7,7 @@ module PL_MEMWB #(parameter NUM_DOMAINS = 1, PROG_CTR_WID = 10) (
     input [7:0] IO_read_data,
     input [0:9] EX_reg,
     input [0:4] branch_conds_EX,
+    input valid_EX,                                 //Validity of instruction in EX stage
 
     input [7:0] dmem_dout, //data read from data memory
 
@@ -39,13 +40,13 @@ module PL_MEMWB #(parameter NUM_DOMAINS = 1, PROG_CTR_WID = 10) (
 */
     assign wr_data =            (EX_reg[9] == 1'b1) ? {8'b0, IO_read_data} : ((EX_reg[4]==1'b1) ? {8'b0, dmem_dout} : operation_result);
     assign invalidate_instr =   (EX_reg[3] || EX_reg[5] || EX_reg[6]);
-    assign mem_wr_en =          (EX_reg[0] && !invalidate_instr);
-    assign mem_rd_en =          (EX_reg[4] && !invalidate_instr);
-    assign reg_wr_en =          (EX_reg[1] && !invalidate_instr);
+    assign mem_wr_en =          (EX_reg[0] && !invalidate_instr && valid_EX);
+    assign mem_rd_en =          (EX_reg[4] && !invalidate_instr && valid_EX);
+    assign reg_wr_en =          (EX_reg[1] && !invalidate_instr && valid_EX);
 
     assign IO_write_data =      (EX_reg[8] == 1'b1) ? operation_result[7:0] : 8'b0; //output data is always the lowest 8 bits of the operation result
-    assign IO_write_strobe =    (EX_reg[8] && !invalidate_instr); //PL_EX sets IO_port_ID to val from imm and operation_result to op3. MEMWB raises strobe as soon as EX PL reg populated 
-    assign IO_read_strobe =     (EX_reg[9] && !invalidate_instr); //PL_EX sets IO_port_ID to val from imm and operation_result to data held on input port. MEMWB raises strobe as soon as EX PL reg populated
+    assign IO_write_strobe =    (EX_reg[8] && !invalidate_instr && valid_EX); //PL_EX sets IO_port_ID to val from imm and operation_result to op3. MEMWB raises strobe as soon as EX PL reg populated 
+    assign IO_read_strobe =     (EX_reg[9] && !invalidate_instr && valid_EX); //PL_EX sets IO_port_ID to val from imm and operation_result to data held on input port. MEMWB raises strobe as soon as EX PL reg populated
 
     always @(posedge clk)
 	begin                                

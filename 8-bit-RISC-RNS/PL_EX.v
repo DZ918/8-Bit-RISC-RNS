@@ -10,6 +10,10 @@ module PL_EX #(parameter NUM_DOMAINS = 1, PROG_CTR_WID = 10, [9 * NUM_DOMAINS-1:
     input [PROG_CTR_WID-1:0]        pred_nxt_prog_ctr,      // next program counter value from IFID
     input [0:41]                    IFID_reg,               // IFID pipeline register out
     input                           branch_taken,
+    
+    // Hazard detection signals
+    input valid_in,                                         //Validity of instruction from ID stage
+    input flush_EX,                                         //Flush signal for EX stage
 
     output reg [0:4]                 branch_conds_EX,
     output reg                       branch_taken_EX, //indicate branch was taken in EX stage- reg out needed for timing in Program Counter & IFID I believe
@@ -18,7 +22,10 @@ module PL_EX #(parameter NUM_DOMAINS = 1, PROG_CTR_WID = 10, [9 * NUM_DOMAINS-1:
     output reg [3:0]                 destination_reg_addr, // {RNS_file, [2:0] addr}
     output reg [NUM_DOMAINS*8 - 1:0] operation_result,      // { [7:0] Domain1, [7:0] Domain2, ... }
     output reg [7:0]                 IO_port_ID,            // ID of the port for INPUT / OUTPUT instructions
-    output reg [PROG_CTR_WID-1:0]    pred_nxt_prog_ctr_EX
+    output reg [PROG_CTR_WID-1:0]    pred_nxt_prog_ctr_EX,
+    
+    // Validity output for next stage
+    output reg valid_out                                    //Validity of instruction exiting EX stage
 );
     /*
         Map of IFID_reg input:
@@ -161,20 +168,32 @@ module PL_EX #(parameter NUM_DOMAINS = 1, PROG_CTR_WID = 10, [9 * NUM_DOMAINS-1:
             EX_reg[0:3] <=  4'b0;
             destination_reg_addr <= 4'b0;
             branch_taken_EX <= 1'b0;
+            valid_out <= 1'b0;
         end
         else begin
-            branch_taken_EX <=  branch_taken && !branch_taken_EX && !IFID_reg[0]; 
-            //'!branch_taken_EX` (the last state of the reg) prevents JMP execution if JMP instr comes directly after a conditional JMP
-            //'!IFID_reg[0]` also checks invalidate_fetch_instr, just to be safe to check against other currently-in-pipeline instructions
-            
-            EX_reg[0:3] <=  {
-                IFID_reg[15],   //store_true
-                IFID_reg[17],   //write_to_regfile
-                save_cout,
-                branch_taken_EX //invalidate_execute_instr
-            };
-        //  destination_reg_addr <=   {RNS_operation, [2:0] destination_reg_addr}
-            destination_reg_addr <=  {IFID_reg[36], res_addr};
+            // Handle flush signal - invalidate instruction in EX
+            if (flush_EX == 1'b1) begin
+                EX_reg[0:3] <= 4'b0;
+                destination_reg_addr <= 4'b0;
+                branch_taken_EX <= 1'b0;
+                valid_out <= 1'b0;
+            end
+            // Normal pipeline progression
+            else begin
+                branch_taken_EX <=  branch_taken && !branch_taken_EX && !IFID_reg[0]; 
+                //'!branch_taken_EX` (the last state of the reg) prevents JMP execution if JMP instr comes directly after a conditional JMP
+                //'!IFID_reg[0]` also checks invalidate_fetch_instr, just to be safe to check against other currently-in-pipeline instructions
+                
+                EX_reg[0:3] <=  {
+                    IFID_reg[15],   //store_true
+                    IFID_reg[17],   //write_to_regfile
+                    save_cout,
+                    branch_taken_EX //invalidate_execute_instr
+                };
+            //  destination_reg_addr <=   {RNS_operation, [2:0] destination_reg_addr}
+                destination_reg_addr <=  {IFID_reg[36], res_addr};
+                valid_out <= valid_in;  // Propagate validity from ID to EX
+            end
         end
     end
 

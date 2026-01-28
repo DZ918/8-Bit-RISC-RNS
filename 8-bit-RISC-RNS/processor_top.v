@@ -64,6 +64,14 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
     wire invalidate_instr;
     //**//                                  //**//
 
+    //**// Hazard Detection and Stall Control Signals //**//
+    wire stall_pc;                          // Stall signal from hazard detection unit
+    wire flush_ID;                          // Flush signal for ID stage
+    wire flush_EX;                          // Flush signal for EX stage
+    wire valid_IFID;                        // Validity of instruction in IFID stage
+    wire valid_IDtoEX;                      // Validity of instruction in EX stage
+    //**//                                  //**//
+
     //**// Call / Return Stack signals //**//
 
     wire push_stack, pop_stack;
@@ -82,6 +90,7 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
         .clk(clk), .reset(reset),
         .branch_taken_EX(branch_taken_EX),
         .nxt_prog_ctr_EX(pred_nxt_prog_ctr_EX),     //next program counter, to be pulled from EX pipeline reg ************************************
+        .stall_pc(stall_pc),                        //stall signal from hazard detection unit
         .prog_ctr(prog_ctr)                         //current program counter value
     );
 
@@ -137,6 +146,11 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
         .push_stack(push_stack), .pop_stack(pop_stack),
         .stack_empty(stack_empty),
         .return_addr(ret_addr),
+        //Stall and flush signals
+        .stall_pc(stall_pc),                    //stall signal from hazard detection unit
+        .flush_ID(flush_ID),                    //flush signal for ID stage
+        .valid_in(1'b1),                        //instruction from IF is always valid
+        .valid_out(valid_IFID),                 //validity of instruction exiting ID stage
         //Pipeline register out to next stage
         .IFID_reg(IFID_reg),                    //IFID pipeline register out
         .pred_nxt_prog_ctr(pred_nxt_prog_ctr),  //predicted next program counter value obtained from addr in branch instruction currently in IFID
@@ -159,6 +173,9 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
         .pred_nxt_prog_ctr(pred_nxt_prog_ctr),                      //predicted next program counter value from IFID
         .IFID_reg(IFID_reg),                                        //IFID pipeline register out
         .branch_taken(branch_taken_in_EX),
+        //Hazard detection signals
+        .valid_in(valid_IFID),                                      //validity of instruction from ID stage
+        .flush_EX(flush_EX),                                        //flush signal for EX stage
         //Outputs to next stage
         .branch_conds_EX(branch_conds_EX),
         .branch_taken_EX(branch_taken_EX),
@@ -167,7 +184,8 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
         .destination_reg_addr(destination_reg_addr),                //destination register address, to be pulled from EX pipeline reg)
         .operation_result(operation_result),
         .IO_port_ID(IO_port_ID),                    
-        .pred_nxt_prog_ctr_EX(pred_nxt_prog_ctr_EX)                //predicted next program counter value to be pulled from EX pipeline reg
+        .pred_nxt_prog_ctr_EX(pred_nxt_prog_ctr_EX),               //predicted next program counter value to be pulled from EX pipeline reg
+        .valid_out(valid_IDtoEX)                                    //validity of instruction exiting EX stage
     );
 
     PL_MEMWB #(NUM_DOMAINS, PROG_CTR_WID) stage_MEMWB (
@@ -176,6 +194,7 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
         .operation_result(operation_result),        //result of ALU/Shift/LGCL operation
         .EX_reg(EX_reg),                            //mixed EX pipeline register signals
         .branch_conds_EX(branch_conds_EX),          //branch conditions in EX stage to ctrl_Fwd
+        .valid_EX(valid_IDtoEX),                    //validity of instruction in EX stage
         //Other
         .dmem_dout(dmem_dout),                      //data read from data memory
         //Outputs
@@ -237,5 +256,22 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
         .push_addr(stack_push_addr),
         .ret_addr(ret_addr),
         .empty(stack_empty)
+    );
+
+    ctrl_Hazard #(PROG_CTR_WID) hazard_detection (
+        .clk(clk),
+        .reset(reset),
+        //Signals from IFID stage
+        .opcode_IFID(instr_mem_out[15:11]),         // Opcode from instruction (bits 15:11)
+        .valid_IFID(valid_IFID),                    // Validity of instruction in IFID
+        //Branch resolution signals from EX stage
+        .branch_taken_EX(branch_taken_EX),          // Branch taken signal from EX
+        .valid_IDtoEX(valid_IDtoEX),                // Validity of instruction in EX
+        //Branch resolution signals from MEMWB stage
+        .invalidate_instr(invalidate_instr),        // Invalidation signal from MEMWB
+        //Control outputs
+        .stall_pc(stall_pc),                        // Stall program counter
+        .flush_ID(flush_ID),                        // Flush ID stage
+        .flush_EX(flush_EX)                         // Flush EX stage
     );
 endmodule
