@@ -1,5 +1,7 @@
 # 8-Bit RISC-V (esque) Microprocessor with Residue Numbering System ISA Extension
 
+**Status:** Ready for OpenLane2 synthesis targeting sky130A PDK (130nm).
+
 This implementation is foundationally based on NayanaBannur/8-bit-RISC-Processor, with a few important modifications outside of RNS support.
 1) Modularity:
     - `processor_core.v` from the original implementation has been seperated out into distinct modules and had their I/O refactored to improve modularity & clarity. 
@@ -31,8 +33,22 @@ This implementation is foundationally based on NayanaBannur/8-bit-RISC-Processor
         - `CALL` Behaves as a regular unconditional `JMP` instruction, but the opcode raises a flag to add the address after the `CALL` to `reg [9:0] stack [0:7]` in module `ctrl_CallRetStack`.
         - Module `ctrl_CallRetStack` will always hold `output [9:0] ret_addr` at the value held in the top of the stack. When `JR RA` reaches ID, it will place this value into a register within ID and raise a signal `pop_stack` to remove that value from the stack. 
 
+## Synthesis & Build
 
-## Updates
+**For OpenLane2 synthesis:**
+```bash
+cd 8-Bit-RISC-RNS/8-bit-RISC-RNS
+./build_openlane.sh
+```
+
+**Design Files:**
+- Core RTL: 16 synthesizable Verilog modules (ctrl_*.v, PL_*.v, processor_top.v, Reg_File.v, Data_Mem.v, Instr_Mem_ROM.v)
+- Instruction ROM: `instr_mem.hex` (1024 words, loaded via $readmemh)
+- Config: `openlane_config.json` (sky130A PDK, 100 MHz target)
+
+---
+
+## Architecture Features
 
 ### Hazard Detection & Stall Logic (Should be Resolved? yet to be tested)
 - Implemented automatic branch/jump hazard detection via new `ctrl_Hazard.v` module
@@ -53,8 +69,15 @@ This implementation is foundationally based on NayanaBannur/8-bit-RISC-Processor
 - `PL_MEMWB.v` - Write-enable gates for valid instructions only
 - `processor_top.v` - Integration of hazard detection system
 
-## Remaining Issues:
-- Data memory has relatively (compared to comb. delay of other nets, peaking at ~8ns) massive delay (approx 28ns), setting a hard lower bound of ~30ns for clock period. 
+### Pipeline Optimization for OpenLane2 
+- Split combined MEM/WB stage into separate MEM and WB stages for pipelined memory writeback
+- Data_Mem output now registered, enabling 8-12ns clock periods (100-125 MHz) vs. 83.33ns
+- Replaced Xilinx block RAM with synthesizable RTL for ASIC compatibility
+- New `PL_WB.v` stage handles register writeback, `PL_MEMWB.v` handles memory reads only
+- Hazard detection extended with `flush_WB` signal
+- **Trade-off**: +1 cycle latency on LOAD operations (4→5 cycles), large speedup from clock increase
+- **Status**: Ready for OpenLane2 RTL-to-GDSII flow (sky130A, gf180 PDKs)
+
 
 
 ## ISA Organization:

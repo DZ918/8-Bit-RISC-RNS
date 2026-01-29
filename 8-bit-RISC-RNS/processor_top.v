@@ -62,6 +62,22 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
     //**// MEM/WB Pipeline Register Signals //**//
     wire [0:3]                  branch_conds_MEMWB;  
     wire invalidate_instr;
+    wire [NUM_DOMAINS*8 - 1:0] dmem_dout_MEMWB;     // Memory data from MEM stage
+    wire [NUM_DOMAINS*8 - 1:0] operation_result_MEMWB; // ALU result from MEM stage
+    wire [2:0] rd_MEMWB;                            // Destination register from MEM stage
+    wire reg_wr_en_MEMWB;                           // Write enable from MEM stage
+    wire [7:0] IO_read_data_MEMWB;                  // I/O read data from MEM stage
+    wire inp_op_MEMWB;                              // I/O input flag from MEM stage
+    //**//                                  //**//
+
+    //**// WB Pipeline Register Signals //**//
+    wire [NUM_DOMAINS*8 - 1:0] dmem_dout_WB;       // Registered memory data
+    wire [NUM_DOMAINS*8 - 1:0] operation_result_WB; // Registered ALU result
+    wire [2:0] rd_WB;                              // Registered destination register
+    wire reg_wr_en_WB;                             // Registered write enable
+    wire [7:0] IO_read_data_WB;                    // Registered I/O data
+    wire inp_op_WB;                                // Registered I/O flag
+    wire flush_WB;                                 // Flush signal for WB stage
     //**//                                  //**//
 
     //**// Hazard Detection and Stall Control Signals //**//
@@ -94,7 +110,7 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
         .prog_ctr(prog_ctr)                         //current program counter value
     );
 
-    Instr_Mem #(PROG_CTR_WID) instr_mem (
+    Instr_Mem_ROM #(PROG_CTR_WID) instr_mem (
         .clk(clk),
         .prog_ctr(prog_ctr),
         .instr_mem_out(instr_mem_out)
@@ -114,13 +130,13 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
     Reg_File #(NUM_DOMAINS) reg_file (
         .clk(clk),
         .reset(reset),
-        .wr_data(wr_data),              //data to be written to reg on wr_addr && wr_en, to be pulled from EX pipeline reg
+        .wr_data(wr_data),              //data to be written to reg - from WB stage now
         .rd_en(reg_rd_en),          //register read enable signal
         .rd_addr1(op1_addr_IFID),       //op1 address, to be pulled from ID pipeline reg
         .rd_addr2(op2_addr_IFID),       //op2 address, to be pulled from ID pipeline reg
         .rd_addr3(op3_addr_IFID),       //op2 address, to be pulled from ID pipeline reg
-        .wr_addr(destination_reg_addr), //destination register address, to be pulled from EX pipeline reg
-        .wr_en(reg_wr_en),              //write enable signal, to be pulled from EX pipeline reg
+        .wr_addr({1'b0, rd_WB}),        //destination register address - from WB stage (padded to 4-bit)
+        .wr_en(reg_wr_en_WB),           //write enable signal - from WB stage
         .rd_data1(rd_data1),            //op1 read data, to be pulled from ID pipeline reg
         .rd_data2(rd_data2),            //op2 read data, to be pulled from ID pipeline reg
         .rd_data3(rd_data3)             //op3 read data, to be pulled from ID pipeline reg
@@ -196,19 +212,44 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
         .branch_conds_EX(branch_conds_EX),          //branch conditions in EX stage to ctrl_Fwd
         .valid_EX(valid_IDtoEX),                    //validity of instruction in EX stage
         //Other
-        .dmem_dout(dmem_dout),                      //data read from data memory
-        //Outputs
-        .branch_conds_MEMWB(branch_conds_MEMWB),    //branch conditions in MEM/WB stage to ctrl_Fwd
+        .dmem_dout(dmem_dout),                      //data read from data memory (REGISTERED)
+        //Outputs to WB stage
+        .branch_conds_MEMWB(branch_conds_MEMWB),    //branch conditions in MEM stage
         .invalidate_instr(invalidate_instr),        //invalidate instruction in IFID pipeline register
         .mem_wr_en(mem_wr_en),                      //memory write enable signal
-        .mem_rd_en(mem_rd_en),
-        .reg_wr_en(reg_wr_en),                      //register write enable signal
-        .wr_data(wr_data),                          //data to be written to reg || datamem 
-        .IO_read_data(IO_read_data),          //data read from input port
-        .IO_write_data(IO_write_data),         
-        .IO_write_strobe(IO_write_strobe),         
-        .IO_read_strobe(IO_read_strobe)            
+        .mem_rd_en(mem_rd_en),                      //memory read enable signal
+        .dmem_dout_MEMWB(dmem_dout_MEMWB),         //memory data to WB stage
+        .operation_result_MEMWB(operation_result_MEMWB), //ALU result to WB stage
+        .rd_MEMWB(rd_MEMWB),                        //destination register to WB stage
+        .reg_wr_en_MEMWB(reg_wr_en_MEMWB),         //write enable to WB stage
+        .IO_read_data_MEMWB(IO_read_data_MEMWB),   //I/O data to WB stage
+        .inp_op_MEMWB(inp_op_MEMWB)                 //I/O input flag to WB stage
     );
+
+    PL_WB #(NUM_DOMAINS) stage_WB (
+        .clk(clk),
+        .reset(reset),
+        .flush_WB(flush_WB),
+        //Inputs from MEMWB stage
+        .mem_dout_in(dmem_dout_MEMWB),
+        .operation_result_in(operation_result_MEMWB),
+        .rd_in(rd_MEMWB),
+        .reg_wr_en_in(reg_wr_en_MEMWB),
+        .IO_read_data_in(IO_read_data_MEMWB),
+        .inp_op_in(inp_op_MEMWB),
+        //Outputs
+        .mem_dout_out(dmem_dout_WB),
+        .operation_result_out(operation_result_WB),
+        .rd_out(rd_WB),
+        .reg_wr_en_out(reg_wr_en_WB),
+        .IO_read_data_out(IO_read_data_WB),
+        .inp_op_out(inp_op_WB)
+    );
+
+    // Mux to select register write data (from memory load or ALU result or I/O)
+    assign wr_data = (inp_op_WB == 1'b1) ? {8'b0, IO_read_data_WB} : 
+                     ((|dmem_dout_WB) && reg_wr_en_WB) ? {8'b0, dmem_dout_WB[7:0]} : 
+                     operation_result_WB;
 
     Forwarding #(NUM_DOMAINS) fwd (
         //General I/O
@@ -272,6 +313,7 @@ module processor_top #(parameter PROG_CTR_WID = 10, parameter NUM_DOMAINS = 2, p
         //Control outputs
         .stall_pc(stall_pc),                        // Stall program counter
         .flush_ID(flush_ID),                        // Flush ID stage
-        .flush_EX(flush_EX)                         // Flush EX stage
+        .flush_EX(flush_EX),                        // Flush EX stage
+        .flush_WB(flush_WB)                         // Flush WB stage (new for 6-stage)
     );
 endmodule

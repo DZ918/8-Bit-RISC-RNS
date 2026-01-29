@@ -1,7 +1,7 @@
 //Description: EX Stage of pipeline. Modified from NayanaBannur/8-bit-RISC-Processor to support parameterized values / RNS domains
 //             Instantiates ALU for each domain.
                                                             // 9-bit moduli max to fit 256.
-module PL_EX #(parameter NUM_DOMAINS = 1, PROG_CTR_WID = 10, [9 * NUM_DOMAINS-1:0] MODULI = {9'd256, 9'd129}) (
+module PL_EX #(parameter NUM_DOMAINS = 1, parameter PROG_CTR_WID = 10, parameter [9 * NUM_DOMAINS-1:0] MODULI = {9'd256, 9'd129}) (
     input clk, reset,
     //Pipeline registers from IFID
     input [NUM_DOMAINS*8 - 1:0]     op1, op2,               // { [7:0] Domain1, [7:0] Domain2, ... }

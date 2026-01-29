@@ -567,7 +567,9 @@ module PL_IFID #(parameter PROG_CTR_WID=10, NUM_DOMAINS=1) (
 				UNRL_lower,				//      (1)    [39] - Indicate whether an UNRL instruction is storing the lower or upper 8b of RNS reg
 				outp_op,				//      (1)    [40] - output operation flag
 				inp_op					//      (1)    [41] - input operation
-            };                       //total len: 41 bits
+                };                       //total len: 41 bits
+                valid_out <= valid_in; // Update validity for next stage
+            end
         end
-	end
+    end
 endmodule
